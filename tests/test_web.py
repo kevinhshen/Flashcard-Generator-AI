@@ -180,6 +180,92 @@ def test_local_mode_never_calls_ai(client, monkeypatch):
     assert response.get_json()["mode"] == "local"
 
 
+def _save_run(**overrides):
+    result = {
+        "cards": [{"front": "What is force?", "back": "A push or pull.", "card_type": "basic", "source": "Force: a push."}],
+        "mode": "combined", "model": "test-model", "coverage": None,
+    }
+    fields = {
+        "notes": "Force: a push or pull.", "result": result, "mode": "combined", "model": "test-model",
+        "status": "completed", "error_code": None, "card_limit": None, "duration_s": 2.0,
+        "calls": [{"stage": "combined", "status": "ok", "seconds": 1.0, "input_tokens": 10,
+                   "output_tokens": 5, "total_tokens": 15}],
+    }
+    fields.update(overrides)
+    return storage.save_run(**fields)
+
+
+def test_history_page_loads_and_its_data_is_empty_at_first(client):
+    assert client.get("/history").status_code == 200
+    data = client.get("/api/runs").get_json()
+    assert data["runs"] == [] and data["version"] == "0:" and data["active"] is None
+
+
+def test_api_runs_lists_saved_runs_newest_first(client):
+    first = _save_run(notes_label="my notes")
+    second = _save_run(notes="Another set of notes entirely.")
+    data = client.get("/api/runs").get_json()
+    assert [run["run_id"] for run in data["runs"]] == [second["run_id"], first["run_id"]]
+    assert data["runs"][1]["notes_label"] == "my notes"
+    assert len(data["runs"][0]["notes_sha256"]) == 64
+    assert data["version"] == f"2:{second['run_id']}"
+
+
+def test_api_run_detail_returns_requests_and_cards(client):
+    run = _save_run()
+    detail = client.get(f"/api/runs/{run['run_id']}").get_json()
+    assert [call["stage"] for call in detail["stage_usage"]] == ["combined"]
+    assert detail["cards"][0]["front"] == "What is force?"
+    assert detail["facts"] == []
+    assert "run_id" not in detail["cards"][0]
+
+
+def test_api_run_detail_for_unknown_run_is_404(client):
+    assert client.get("/api/runs/does-not-exist").status_code == 404
+
+
+def test_api_runs_reports_the_job_in_progress(client):
+    from flashcard_generator.jobs import JobStore
+
+    store = JobStore()
+    assert store.active() is None
+    store.jobs["k"] = {"status": "running", "progress": "Drafting batch 1/2", "updated": 0, "cancel": None}
+    assert store.active() == {"status": "running", "progress": "Drafting batch 1/2"}
+    store.jobs["k"]["status"] = "completed"
+    assert store.active() is None
+
+
+def test_unknown_prompt_group_is_rejected(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    response = client.post("/api/generate", json={"notes": "Force: A push or pull.", "prompt_group": "banana"})
+    assert response.status_code == 400
+
+
+def test_prompt_group_uses_single_prompt_not_pipeline(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    seen = {}
+
+    def fake_sp(notes, **kwargs):
+        seen.update(kwargs)
+        return {
+            "cards": [{"front": "What is force?", "back": "A push or pull.", "source": ""}],
+            "mode": kwargs["group"], "model": "m", "usage": {"Total": 0}, "calls": [], "stats": {},
+            "facts": None, "warning": "", "coverage": None,
+        }
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("pipeline must not be called")
+
+    monkeypatch.setattr("flashcard_generator.web.sp_generate_deck", fake_sp)
+    monkeypatch.setattr("flashcard_generator.web.generate_deck", unexpected)
+    response = client.post(
+        "/api/generate", json={"notes": "Force: A push or pull.", "prompt_group": "combined", "max_cards": 5}
+    )
+    assert response.status_code == 200
+    assert response.get_json()["mode"] == "combined"
+    assert seen == {"group": "combined", "max_cards": 5}
+
+
 def test_ai_error_does_not_leak_or_fallback(client, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
 

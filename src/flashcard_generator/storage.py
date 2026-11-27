@@ -306,12 +306,34 @@ def run_count() -> int:
         return conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
 
 
+def run_detail(run_id: str) -> dict | None:
+    """One run's requests, cards and facts (the other workbook sheets), or None if there is no such run."""
+    conn = connect()
+    conn.row_factory = sqlite3.Row
+    with closing(conn):
+        if conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone() is None:
+            return None
+
+        def rows(query):
+            return [
+                {key: value for key, value in dict(row).items() if key not in {"id", "run_id", "card_id"}}
+                for row in conn.execute(query, (run_id,))
+            ]
+
+        return {
+            "stage_usage": rows("SELECT * FROM stage_usage WHERE run_id = ? ORDER BY seq"),
+            "cards": rows("SELECT * FROM cards WHERE run_id = ? ORDER BY position"),
+            "facts": rows("SELECT * FROM facts WHERE run_id = ? ORDER BY id"),
+        }
+
+
 def list_past_runs() -> list[dict]:
     """Return a list of all past runs"""
     conn = connect()
     conn.row_factory = sqlite3.Row
     with closing(conn):
-        row = conn.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
+        # rowid breaks ties: created_at only has one-second resolution.
+        row = conn.execute("SELECT * FROM runs ORDER BY created_at DESC, rowid DESC").fetchall()
     return [dict(r) for r in row]
     
     

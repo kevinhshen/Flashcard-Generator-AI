@@ -70,6 +70,14 @@ class JobStore:
         with self.lock:
             self.jobs[key].update(**final, updated=monotonic())
 
+    def active(self):
+        """The queued or running job, if any (there is at most one): its status and progress text."""
+        with self.lock:
+            for job in self.jobs.values():
+                if job["status"] in {"queued", "running"}:
+                    return {"status": job["status"], "progress": job["progress"]}
+        return None
+
     def get(self, key):
         with self.lock:
             self._prune()

@@ -31,3 +31,18 @@ small { color: #555; }
 
 /* Keep this last so display rules cannot override hidden. */
 [hidden] { display: none !important; }
+
+/* Data grids (History page) */
+table.grid { border-collapse: collapse; margin: 8px 0 16px; }
+table.grid th, table.grid td { border: 1px solid #888; padding: 4px 10px; text-align: left; }
+table.grid thead th { background: #e6ebf5; }
+
+/* History page: live runs */
+body.wide { max-width: none; }
+.scroll-x { overflow-x: auto; max-width: 100%; }
+.box { max-height: 320px; overflow: auto; border: 1px solid #888; }
+table.grid td.num { text-align: right; }
+table.grid tr.clickable { cursor: pointer; }
+table.grid tr.clickable:hover { background: #f2f5fb; }
+table.grid tr.selected { background: #dbe6fb; }
+table.grid td { max-width: 420px; }

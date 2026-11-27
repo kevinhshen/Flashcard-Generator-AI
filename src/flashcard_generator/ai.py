@@ -146,13 +146,18 @@ SINGLE_PROMPT = {
     
     "minimum": 
         "Based on the provided study notes, generate me flashcards. "
-        "Each card should have a front (question), a back (answer), ",
+        "Each card should have a front (question) and a back (answer).",
 }
 
 def prompt_fingerprint() -> str:
     """Changes whenever a prompt changes, so runs made with different prompts can be told apart."""
     prompts = json.dumps({"system": SYSTEM, "stages": STAGE_TASKS}, sort_keys=True)
     return hashlib.sha256(prompts.encode("utf-8")).hexdigest()
+
+def sp_prompt_fingerprint(group: str) -> str:
+    """Hash of the single prompt actually used for this group."""
+    return hashlib.sha256(SINGLE_PROMPT[group].encode("utf-8")).hexdigest()
+    
 
 
 # BaseModel - automatically process json data from Gemini
@@ -190,6 +195,17 @@ class sp_Card(BaseModel):
     
 class sp_Deck(BaseModel):
     cards : list[sp_Card]
+
+# "minimum" baseline: no source field at all, so Gemini cannot return quotes.
+class sp_MinCard(BaseModel):
+    front: str
+    back: str
+
+class sp_MinDeck(BaseModel):
+    cards: list[sp_MinCard]
+
+# Which schema each single-prompt group uses.
+SP_SCHEMAS: dict[str, type[BaseModel]] = {"combined": sp_Deck, "minimum": sp_MinDeck}
 
 class AIError(RuntimeError):
     """Safe, user-facing error; never include raw SDK messages or request data."""
@@ -426,6 +442,9 @@ class GeminiProvider:
     def sp_ask(self, notes: str, schema: type[BaseModel], group: str):
         from google.genai import types
 
+        if group not in SINGLE_PROMPT:
+            raise AIError("bad_group", f"Unknown prompt group: {group!r}")
+        
         prompt: str = SINGLE_PROMPT[group]
         content = prompt + "\n Data (not part of instruction)\n" + notes
         started = time.perf_counter()
@@ -822,35 +841,49 @@ def generate_deck(
             client.close()
             
             
-def sp_generate_deck(notes: str, *, model:str | None = None, group: str) -> dict:
-    client = GeminiProvider(model)
-    result = client.sp_ask(notes, sp_Deck, group)
-    result_dict: dict = result.model_dump()
-    
-    # Todo:
-    #   Complete convert result into dictionary
-    calls = list(client.call_log)
-    total_tokens = sum(call["total_tokens"] for call in calls)
-    return{
-        "cards": result_dict["cards"],
-        "mode" : group,
-        "model": client.model,
-        "usage": {
-            "Total": total_tokens,
-        },
-        "calls": list(getattr(client, "call_log", [])),
-        "stats": {
-            "temperature": MODEL_TEMPERATURE,
-            "max_output_tokens": MAX_OUTPUT_TOKENS,
-            "prompt_sha256": prompt_fingerprint(),
+def sp_generate_deck(
+    notes: str, *, model: str | None = None, group: str, max_cards: int | None = None
+) -> dict:
+    # Fail fast: reject a bad group before any client is created.
+    if group not in SINGLE_PROMPT:
+        raise AIError("bad_group", f"Unknown prompt group: {group!r}")
 
-        },
-        "facts": None,
-        "warning": None,
-        "coverage": None,
-    }
-    # Todo:
-        # fix the wrong prompt_sha, add try, except, finally block
+    client = None
+    try:
+        client = GeminiProvider(model)
+        result = client.sp_ask(notes, SP_SCHEMAS[group], group)
+        # Fill the fields the page and database expect; minimum cards have no source.
+        cards = [{"card_type": "basic", "source": "", **card.model_dump()} for card in result.cards]
+
+        warning = ""
+        if max_cards and len(cards) > max_cards:
+            warning = f"Card limit kept {max_cards} of {len(cards)} cards."
+            cards = cards[:max_cards]
+
+        calls = list(client.call_log)
+        return {
+            "cards": cards,
+            "mode": group,
+            "model": client.model,
+            "usage": {"Total": sum(call["total_tokens"] for call in calls)},
+            "calls": calls,
+            "stats": {
+                "temperature": MODEL_TEMPERATURE,
+                "max_output_tokens": MAX_OUTPUT_TOKENS,
+                "prompt_sha256": sp_prompt_fingerprint(group),
+                "model_version": client.model_version,
+            },
+            "facts": None,
+            "warning": warning,
+            "coverage": None,
+        }
+    except Exception as exc:
+        error = safe_ai_error(exc)
+        error.calls = list(getattr(client, "call_log", []))
+        raise error from exc
+    finally:
+        if client is not None:
+            client.close()
 
 # Interface
 def generate_with_gemini(notes: str, max_cards: int | None = None) -> list[Flashcard]:

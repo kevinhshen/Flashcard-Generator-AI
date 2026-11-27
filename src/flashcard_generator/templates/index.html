@@ -27,6 +27,8 @@
     <td>
       <select id="generation-mode" aria-describedby="mode-help">
         <option value="ai" selected>Gemini pipeline{% if not ai_available %} (key required){% endif %}</option>
+        <option value="combined">Single prompt · combined{% if not ai_available %} (key required){% endif %}</option>
+        <option value="minimum">Single prompt · minimum{% if not ai_available %} (key required){% endif %}</option>
         <option value="local">Local rules</option>
       </select>
       <br><small id="mode-help">Sends notes to Gemini. Inventories facts, audits omissions, drafts and reviews cards.

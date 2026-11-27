@@ -17,7 +17,16 @@ from flask import Flask, jsonify, render_template, request, send_file
 
 
 from . import storage
-from .ai import AVAILABLE_MODELS, MODEL, Cancelled, generate_deck, has_api_key, safe_ai_error
+from .ai import (
+    AVAILABLE_MODELS,
+    MODEL,
+    SINGLE_PROMPT,
+    Cancelled,
+    generate_deck,
+    has_api_key,
+    safe_ai_error,
+    sp_generate_deck,
+)
 from .generator import generate_local
 from .importers import MAX_FILE_BYTES, MAX_TEXT_CHARS, extract_notes
 from .jobs import JobStore
@@ -68,8 +77,30 @@ def create_app(*, env_path: Path | None = None) -> Flask:
 
     @app.get("/history")
     def history():
-        # Show history of all runs
+        # Live view of the saved runs; the page fills itself from /api/runs.
         return render_template("history.html")
+
+    # Every saved run (the workbook's `runs` sheet), newest first, plus the job in progress.
+    # `version` changes whenever a run is saved, so the page knows when to redraw the table.
+    @app.get("/api/runs")
+    def api_runs():
+        try:
+            runs = storage.list_past_runs()
+        except (OSError, sqlite3.Error):
+            return jsonify(error="Could not read the research database."), 500
+        version = f"{len(runs)}:{runs[0]['run_id'] if runs else ''}"
+        return jsonify(runs=runs, version=version, active=jobs.active())
+
+    # One run's requests, cards and facts (the workbook's other sheets).
+    @app.get("/api/runs/<run_id>")
+    def api_run_detail(run_id):
+        try:
+            detail = storage.run_detail(run_id)
+        except (OSError, sqlite3.Error):
+            return jsonify(error="Could not read the research database."), 500
+        if detail is None:
+            return jsonify(error="No such run."), 404
+        return jsonify(detail)
 
 
     @app.get("/api/export.xlsx")
@@ -169,6 +200,9 @@ def create_app(*, env_path: Path | None = None) -> Flask:
         model = payload.get("model")
         if model is not None and model not in AVAILABLE_MODELS:
             return None, (jsonify(error="Unknown model. Choose one from the list."), 400)
+        group = payload.get("prompt_group")
+        if group is not None and group not in SINGLE_PROMPT:
+            return None, (jsonify(error="Unknown prompt group."), 400)
         use_ai = payload.get("use_ai", True)
         if type(use_ai) is not bool:
             return None, (jsonify(error="use_ai must be true or false."), 400)
@@ -189,10 +223,14 @@ def create_app(*, env_path: Path | None = None) -> Flask:
                 ),
                 400,
             )
-        return (notes, count, use_ai, model, (label or "").strip() or None), None
+        return (notes, count, use_ai, model, (label or "").strip() or None, group), None
 
     def generate_once(values, progress, cancelled):
-        notes, count, use_ai, model, _label = values
+        notes, count, use_ai, model, _label, group = values
+        if use_ai and group:
+            # Single request: no stages to report, so progress/cancelled are not used.
+            options = {"model": model} if model else {}
+            return sp_generate_deck(notes, group=group, max_cards=count, **options)
         if use_ai:
             options = {"model": model} if model else {}
             return generate_deck(notes, count, progress=progress, cancelled=cancelled, **options)
@@ -206,7 +244,7 @@ def create_app(*, env_path: Path | None = None) -> Flask:
     # Main action. Every run is saved (completed, failed or cancelled) before its result is returned.
     # A storage problem never changes the result: save_run() logs it and returns None.
     def perform(values, progress=lambda _m: None, cancelled=lambda: False):
-        notes, count, use_ai, model, label = values
+        notes, count, use_ai, model, label, group = values
         started = time.perf_counter()
         requested = (model or os.getenv("GEMINI_MODEL", MODEL)) if use_ai else None
         result = None
@@ -217,7 +255,7 @@ def create_app(*, env_path: Path | None = None) -> Flask:
         except Exception as exc:
             safe = safe_ai_error(exc)
             storage.save_run(
-                notes=notes, result=None, mode="ai" if use_ai else "local", model=requested,
+                notes=notes, result=None, mode=(group or "ai") if use_ai else "local", model=requested,
                 status="cancelled" if safe.code == "cancelled" else "failed", error_code=safe.code,
                 card_limit=count, duration_s=time.perf_counter() - started,
                 calls=getattr(safe, "calls", None) or (result or {}).get("calls", []),
@@ -228,7 +266,7 @@ def create_app(*, env_path: Path | None = None) -> Flask:
         # Research-only data: saved below, but not sent to the page.
         calls = result.pop("calls", [])
         stats = result.pop("stats", None)
-        facts = result.pop("facts", [])
+        facts = result.pop("facts", None) or []
         row = storage.save_run(
             notes=notes, result=result, mode=result.get("mode"), model=requested, status="completed",
             error_code=None, card_limit=count, duration_s=time.perf_counter() - started, calls=calls,

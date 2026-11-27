@@ -2,12 +2,28 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Recall - History</title>
+  <title>Recall - Run Data</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
-<body>
+<body class="wide">
 {% include "nav.html" %}
-<h1>History</h1>
-<p>(History runs and flashcards - to be implemented)</p>
+<h1>Run Data</h1>
+
+<p id="live-status"><small>Loading…</small></p>
+<p id="active-job" class="notice" hidden></p>
+
+<p><label><input type="checkbox" id="all-columns"> All columns</label></p>
+<div class="scroll-x"><table class="grid" id="runs-table"></table></div>
+
+<h2 id="detail-title">Run</h2>
+<p id="detail-note"><small>Click a run.</small></p>
+<h3>Requests</h3>
+<div class="box scroll-x"><table class="grid" id="usage-table"></table></div>
+<h3>Cards</h3>
+<div class="box scroll-x"><table class="grid" id="cards-table"></table></div>
+<h3>Facts</h3>
+<div class="box scroll-x"><table class="grid" id="facts-table"></table></div>
+
+<script src="{{ url_for('static', filename='history.js') }}"></script>
 </body>
 </html>
