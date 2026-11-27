@@ -182,7 +182,7 @@ def _pct(part, whole):
 
 def _run_row(
     *, notes, result, mode, model, status, error_code, card_limit, duration_s, calls, stats, notes_label
-):
+) -> dict:
     result = result or {}
     coverage = result.get("coverage") or {}
     cards = result.get("cards") or []
@@ -237,7 +237,7 @@ def _insert_rows(conn, table, rows):
 # the * in the parameter means all the parameter after it has to be passed as name=value
 # Purpose: mostly for better organization
 def save_run(
-    *, notes, result, mode, model, status, error_code, card_limit, duration_s,
+    *, notes: str, result: dict, mode: str, model: str, status, error_code, card_limit, duration_s,
     calls=(), stats=None, facts=(), notes_label=None,
 ):
     """Save one run, its AI requests, its cards and its facts.
