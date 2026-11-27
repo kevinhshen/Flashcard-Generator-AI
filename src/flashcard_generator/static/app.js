@@ -31,13 +31,20 @@ function showNotice(message, error = false) {
   notice.hidden = !message;
 }
 const isAI = () => modeInput.value !== "local";
+// Pipeline stages the user has switched off (only meaningful for the multi-stage pipeline).
+const skippedStages = () => (modeInput.value === "ai"
+  ? ["audit", "review", "repair"].filter((stage) => !$("#stage-" + stage).checked)
+  : []);
+function updateStagesRow() { $("#stages-row").hidden = modeInput.value !== "ai"; }
 const promptGroup = () => (["combined", "minimum"].includes(modeInput.value) ? modeInput.value : null);
 function updateGenerateButton() {
   generateButton.disabled = busy || (isAI() && !aiAvailable);
   modelInput.disabled = busy || !isAI();
 }
 modeInput.addEventListener("change", updateGenerateButton);
+modeInput.addEventListener("change", updateStagesRow);
 updateGenerateButton();
+updateStagesRow();
 apiKeyForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (savingKey || !apiKeyForm.reportValidity()) return;
@@ -185,7 +192,7 @@ async function generateCards() {
   try {
     const response = await requestJson(useAI ? "/api/jobs" : "/api/generate", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ notes, max_cards: countInput.value === "" ? null : Number(countInput.value), use_ai: useAI, ...(group && { prompt_group: group }), ...(modelInput.value && { model: modelInput.value }), ...(notesLabel && { notes_label: notesLabel }) }),
+      body: JSON.stringify({ notes, max_cards: countInput.value === "" ? null : Number(countInput.value), use_ai: useAI, ...(group && { prompt_group: group }), ...(skippedStages().length && { skip_stages: skippedStages() }), ...(modelInput.value && { model: modelInput.value }), ...(notesLabel && { notes_label: notesLabel }) }),
     });
     if (useAI) {
       jobId = response.job_id;

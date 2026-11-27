@@ -16,6 +16,8 @@ from pathlib import Path
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
+from .grounding import card_source_flags
+
 log = logging.getLogger(__name__)
 
 # SQL commands
@@ -80,6 +82,10 @@ ADDED_COLUMNS = {
         "facts_repaired": "INTEGER",
         "conflicting_questions": "INTEGER",
         "exclusions": "INTEGER",
+        "variant": "TEXT",
+        "cards_with_source": "INTEGER",
+        "cards_source_verified": "INTEGER",
+        "card_source_verified_pct": "REAL",
     },
     "stage_usage": {
         "thinking_tokens": "INTEGER",
@@ -89,14 +95,14 @@ ADDED_COLUMNS = {
         "finish_reason": "TEXT",
         "error_code": "TEXT",
     },
-    "cards": {"fact_ids": "TEXT", "front_chars": "INTEGER", "back_chars": "INTEGER"},
+    "cards": {"fact_ids": "TEXT", "front_chars": "INTEGER", "back_chars": "INTEGER", "source_verified": "INTEGER"},
 }
 # Values generate_deck() reports in result["stats"]. Local-rules runs have none, so these stay empty.
 STAT_FIELDS = (
     "chunk_size", "batch_size", "temperature", "max_output_tokens", "prompt_sha256", "model_version",
     "retries", "retry_wait_s", "facts_inventoried", "facts_added_by_audit", "facts_removed_by_audit",
     "cards_drafted", "cards_reviewed", "cards_failed_checks", "repair_requests", "facts_repaired",
-    "conflicting_questions", "exclusions",
+    "conflicting_questions", "exclusions", "variant",
 )
 CALL_FIELDS = (
     "stage", "status", "seconds", "input_tokens", "output_tokens", "thinking_tokens", "cached_tokens",
@@ -106,7 +112,7 @@ CALL_FIELDS = (
 # Columns shown on the Run page after a generation (the rest stay in the database).
 SUMMARY_FIELDS = (
     "run_id", "status", "duration_s", "total_tokens", "requests", "identified_facts",
-    "covered_facts", "coverage_pct", "source_verified_pct", "card_count",
+    "covered_facts", "coverage_pct", "source_verified_pct", "card_source_verified_pct", "card_count",
     "tokens_per_card", "seconds_per_card",
 )
 EXPORT_QUERIES = {
@@ -191,6 +197,10 @@ def _run_row(
     identified = coverage.get("identified_facts")
     covered = coverage.get("covered_facts")
     rejected = len(coverage.get("rejected_facts") or []) if coverage else None
+    # Card-level grounding, measured the same way for every generator: of the cards that carry a quote,
+    # how many quote text that is really in the notes. (source_verified_pct, below, is the pipeline's
+    # fact-level figure and does not exist for single-prompt runs.)
+    source_flags = [flag for flag in card_source_flags(notes, cards) if flag is not None]
     return {
         "run_id": uuid.uuid4().hex, # random unique ID
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -219,6 +229,9 @@ def _run_row(
         # accuracy check). identified_facts only counts facts that passed, so rejected ones are added back.
         "coverage_pct": _pct(covered, identified),
         "source_verified_pct": _pct(identified, (identified or 0) + (rejected or 0)),
+        "cards_with_source": len(source_flags),
+        "cards_source_verified": sum(source_flags),
+        "card_source_verified_pct": _pct(sum(source_flags), len(source_flags)),
         "tokens_per_card": round(totals["total_tokens"] / len(cards), 1) if cards and calls else None,
         "seconds_per_card": round(duration_s / len(cards), 2) if cards and calls else None,
         "git_commit": git_commit(),
@@ -257,6 +270,8 @@ def save_run(
             {"run_id": run_id, "seq": seq, **{field: call.get(field) for field in CALL_FIELDS}}
             for seq, call in enumerate(calls, 1)
         ]
+        saved_cards = (result or {}).get("cards") or []
+        source_flags = card_source_flags(notes, saved_cards)
         card_rows = [
             {
                 "run_id": run_id,
@@ -268,8 +283,9 @@ def save_run(
                 "fact_ids": ",".join(card.get("fact_ids") or []) or None,
                 "front_chars": len(card.get("front") or ""),
                 "back_chars": len(card.get("back") or ""),
+                "source_verified": source_flags[position - 1],
             }
-            for position, card in enumerate((result or {}).get("cards") or [], 1)
+            for position, card in enumerate(saved_cards, 1)
         ]
         fact_rows = [
             {

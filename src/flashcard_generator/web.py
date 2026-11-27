@@ -20,6 +20,7 @@ from . import storage
 from .ai import (
     AVAILABLE_MODELS,
     MODEL,
+    OPTIONAL_STAGES,
     SINGLE_PROMPT,
     Cancelled,
     generate_deck,
@@ -203,6 +204,9 @@ def create_app(*, env_path: Path | None = None) -> Flask:
         group = payload.get("prompt_group")
         if group is not None and group not in SINGLE_PROMPT:
             return None, (jsonify(error="Unknown prompt group."), 400)
+        skip = payload.get("skip_stages", [])
+        if not isinstance(skip, list) or not all(isinstance(item, str) and item in OPTIONAL_STAGES for item in skip):
+            return None, (jsonify(error="skip_stages must be a list drawn from: audit, review, repair."), 400)
         use_ai = payload.get("use_ai", True)
         if type(use_ai) is not bool:
             return None, (jsonify(error="use_ai must be true or false."), 400)
@@ -223,17 +227,17 @@ def create_app(*, env_path: Path | None = None) -> Flask:
                 ),
                 400,
             )
-        return (notes, count, use_ai, model, (label or "").strip() or None, group), None
+        return (notes, count, use_ai, model, (label or "").strip() or None, group, tuple(sorted(set(skip)))), None
 
     def generate_once(values, progress, cancelled):
-        notes, count, use_ai, model, _label, group = values
+        notes, count, use_ai, model, _label, group, skip = values
         if use_ai and group:
             # Single request: no stages to report, so progress/cancelled are not used.
             options = {"model": model} if model else {}
             return sp_generate_deck(notes, group=group, max_cards=count, **options)
         if use_ai:
             options = {"model": model} if model else {}
-            return generate_deck(notes, count, progress=progress, cancelled=cancelled, **options)
+            return generate_deck(notes, count, progress=progress, cancelled=cancelled, skip_stages=skip, **options)
         return {
             "cards": [card.to_dict() for card in generate_local(notes, count or 500)],
             "mode": "local",
@@ -244,7 +248,7 @@ def create_app(*, env_path: Path | None = None) -> Flask:
     # Main action. Every run is saved (completed, failed or cancelled) before its result is returned.
     # A storage problem never changes the result: save_run() logs it and returns None.
     def perform(values, progress=lambda _m: None, cancelled=lambda: False):
-        notes, count, use_ai, model, label, group = values
+        notes, count, use_ai, model, label, group, _skip = values
         started = time.perf_counter()
         requested = (model or os.getenv("GEMINI_MODEL", MODEL)) if use_ai else None
         result = None

@@ -232,3 +232,24 @@ def test_control_characters_from_pdfs_do_not_break_the_excel_export():
     save(result=result)
     sheet = load_workbook(BytesIO(storage.export_workbook()))["cards"]
     assert "Pagebreak?" in [cell.value for row in sheet.iter_rows() for cell in row]
+
+
+def test_every_generator_gets_the_same_card_level_quote_check():
+    notes = "An address identifies one byte. A pointer occupies four bytes."
+    cards = [
+        {"front": "q1", "back": "a1", "card_type": "basic", "source": "An address identifies one byte."},
+        {"front": "q2", "back": "a2", "card_type": "basic", "source": "A pointer occupies eight bytes."},
+        {"front": "q3", "back": "a3", "card_type": "basic", "source": ""},
+    ]
+    save(notes=notes, mode="combined", result={"cards": cards, "mode": "combined", "model": "m"}, calls=[])
+    [run] = query("SELECT * FROM runs")
+    assert (run["cards_with_source"], run["cards_source_verified"], run["card_source_verified_pct"]) == (2, 1, 50.0)
+    assert [row["source_verified"] for row in query("SELECT source_verified FROM cards ORDER BY position")] == [1, 0, None]
+
+
+def test_a_generator_with_no_quotes_records_no_percentage_not_zero():
+    cards = [{"front": "q", "back": "a", "card_type": "basic", "source": ""}]
+    save(mode="minimum", result={"cards": cards, "mode": "minimum", "model": "m"}, calls=[])
+    [run] = query("SELECT * FROM runs")
+    assert run["cards_with_source"] == 0
+    assert run["card_source_verified_pct"] is None

@@ -573,3 +573,56 @@ def test_rejected_output_marks_the_request_as_failed_with_a_safe_code(monkeypatc
     assert provider.call_log[-1]["error_code"] == "provider_error"
     assert "private" not in str(provider.call_log)
     provider.close()
+
+
+def stages(provider):
+    return [stage for stage, _ in provider.calls]
+
+
+def test_default_run_is_the_full_variant():
+    result = generate_deck(NOTES, provider=Provider())
+    assert result["stats"]["variant"] == "full"
+
+
+def test_no_audit_uses_the_first_inventory_and_skips_the_audit_request():
+    provider = Provider()
+    result = generate_deck(NOTES, provider=provider, skip_stages=["audit"])
+    assert stages(provider) == ["inventory", "draft", "review"]
+    assert result["stats"]["variant"] == "no_audit"
+    assert result["stats"]["facts_added_by_audit"] == 0 and result["stats"]["facts_removed_by_audit"] == 0
+    assert len(result["cards"]) == 1  # the omission the audit would have recovered stays missing
+
+
+def test_no_review_uses_the_first_draft_and_skips_the_review_request():
+    provider = Provider()
+    result = generate_deck(NOTES, provider=provider, skip_stages=["review"])
+    assert stages(provider) == ["inventory", "audit_inventory", "draft"]
+    assert result["stats"]["variant"] == "no_review"
+    assert len(result["cards"]) == 2
+
+
+def test_no_repair_leaves_uncovered_facts_uncovered():
+    def drop_second(stage, data):
+        if stage in {"draft", "review"}:
+            return {"cards": [{"front": "Which fact is tested by S1F1?", "back": FACTS[0]["text"], "fact_ids": ["S1F1"]}]}
+
+    with_repair = Provider(drop_second)
+    generate_deck(NOTES, provider=with_repair)
+    assert "repair" in stages(with_repair)
+
+    without = Provider(drop_second)
+    result = generate_deck(NOTES, provider=without, skip_stages=["repair"])
+    assert "repair" not in stages(without)
+    assert result["stats"]["variant"] == "no_repair"
+    assert len(result["coverage"]["uncovered"]) == 1
+
+
+def test_variant_names_every_skipped_stage_in_a_fixed_order():
+    result = generate_deck(NOTES, provider=Provider(), skip_stages=["repair", "audit", "review"])
+    assert result["stats"]["variant"] == "no_audit+review+repair"
+
+
+def test_unknown_stage_is_rejected_and_inventory_cannot_be_skipped():
+    for bad in (["inventory"], ["draft"], ["banana"]):
+        with pytest.raises(ValueError):
+            generate_deck(NOTES, provider=Provider(), skip_stages=bad)

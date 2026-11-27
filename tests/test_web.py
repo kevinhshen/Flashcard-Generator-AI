@@ -235,6 +235,27 @@ def test_api_runs_reports_the_job_in_progress(client):
     assert store.active() is None
 
 
+def test_skip_stages_must_be_known_optional_stages(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    for bad in (["inventory"], ["banana"], "audit", [1]):
+        response = client.post("/api/generate", json={"notes": "Force: A push or pull.", "skip_stages": bad})
+        assert response.status_code == 400, bad
+
+
+def test_skip_stages_reach_the_pipeline(client, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    seen = {}
+
+    def fake(notes, count=None, **kwargs):
+        seen.update(kwargs)
+        return {"cards": [], "mode": "ai", "model": "m", "usage": {}, "calls": [], "stats": {}, "facts": [],
+                "warning": "", "coverage": None}
+
+    monkeypatch.setattr("flashcard_generator.web.generate_deck", fake)
+    client.post("/api/generate", json={"notes": "Force: A push or pull.", "skip_stages": ["review", "audit"]})
+    assert seen["skip_stages"] == ("audit", "review")
+
+
 def test_unknown_prompt_group_is_rejected(client, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     response = client.post("/api/generate", json={"notes": "Force: A push or pull.", "prompt_group": "banana"})

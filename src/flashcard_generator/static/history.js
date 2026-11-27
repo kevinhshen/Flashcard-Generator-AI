@@ -3,7 +3,7 @@
 const POLL_MS = 4000;
 const DEFAULT_COLUMNS = [
   "created_at", "run_id", "notes_label", "notes_sha256", "mode", "model", "status", "requests", "total_tokens", "duration_s",
-  "card_count", "coverage_pct", "source_verified_pct", "tokens_per_card", "seconds_per_card",
+  "card_count", "coverage_pct", "source_verified_pct", "card_source_verified_pct", "variant", "tokens_per_card", "seconds_per_card",
   "git_dirty", "error_code",
 ];
 const $ = (selector) => document.querySelector(selector);

@@ -11,7 +11,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from pydantic import BaseModel, Field, ValidationError
@@ -268,8 +268,8 @@ def safe_ai_error(exc: Exception) -> AIError:
     )
 
 
-def normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+# The shared definition of normalising text lives in grounding.py (also used by the research database).
+from .grounding import normalize  # noqa: E402,F401
 
 
 def split_source(notes: str, size: int = CHUNK_SIZE) -> list[str]:
@@ -522,6 +522,16 @@ def _valid_cards(batch: CardBatch, facts: list[StudyFact]) -> list[dict]:
         )
     return accepted
 
+# AI stages that can be switched off for ablation experiments (inventory and draft cannot).
+OPTIONAL_STAGES = frozenset({"audit", "review", "repair"})
+
+
+def pipeline_variant(skip: Iterable[str]) -> str:
+    """"full", or "no_audit", "no_review+repair" and so on, naming the stages that were switched off."""
+    skipped = [stage for stage in ("audit", "review", "repair") if stage in set(skip)]
+    return "no_" + "+".join(skipped) if skipped else "full"
+
+
 # Main Pipeline Function: generate_deck
 def generate_deck(
     notes: str,
@@ -531,14 +541,22 @@ def generate_deck(
     progress: Callable[[str], None] = lambda _message: None,
     cancelled: Callable[[], bool] = lambda: False,
     model: str | None = None,
+    skip_stages: Iterable[str] = (),
 ) -> dict:
     """All sections are inventoried before optional card-count limiting.
 
     Each batch gets a separate review call. One targeted repair is allowed for
     uncovered fact IDs. Unresolved facts remain visible in the coverage report.
+
+    skip_stages switches optional AI stages off, for ablation experiments: "audit" (use the first
+    inventory as final), "review" (use the first draft as final) and "repair" (do not retry uncovered
+    facts). Inventory and draft always run. The code-level checks (quote check, card rules) always run.
     """
     if max_cards is not None and (type(max_cards) is not int or not 1 <= max_cards <= 500):
         raise ValueError("Card limit must be blank or an integer from 1 to 500.")
+    skip = frozenset(skip_stages)
+    if not skip <= OPTIONAL_STAGES:
+        raise ValueError("skip_stages may only contain: " + ", ".join(sorted(OPTIONAL_STAGES)) + ".")
     own_provider = provider is None
     source_parts = split_source(notes)
     facts: list[StudyFact] = []
@@ -568,6 +586,7 @@ def generate_deck(
         "facts_repaired": 0,
         "conflicting_questions": 0,
         "exclusions": 0,
+        "variant": pipeline_variant(skip),
     }
 
     # retry wrapper function
@@ -630,10 +649,13 @@ def generate_deck(
             
             # Step 1: generate inventory
             draft = ask("inventory", context, Inventory)
-            progress(f"Auditing section {section}/{len(source_parts)} · checking for missed facts")
-            
-            # Step 2: audit inventory
-            inventory = ask("audit_inventory", {**context, "draft": draft.model_dump()}, Inventory)
+
+            # Step 2: audit inventory (skipped in the "no_audit" variant: the first inventory is final)
+            if "audit" in skip:
+                inventory = draft
+            else:
+                progress(f"Auditing section {section}/{len(source_parts)} · checking for missed facts")
+                inventory = ask("audit_inventory", {**context, "draft": draft.model_dump()}, Inventory)
             
             # The audit can correct a misreading despite a genuine source quote.
             # Do not reintroduce rejected draft interpretations into card prompts.
@@ -715,14 +737,17 @@ def generate_deck(
             data = {"facts": [fact.__dict__ for fact in batch]}
             draft = ask("draft", data, CardBatch)
             stats["cards_drafted"] += len(draft.cards)
-            progress(f"Reviewing batch {number}/{len(batches)} · accuracy, question clarity, and coverage")
-            reviewed = ask("review", {**data, "draft": draft.model_dump()}, CardBatch)
+            if "review" in skip:
+                reviewed = draft  # the first draft is final; the code-level card checks below still apply
+            else:
+                progress(f"Reviewing batch {number}/{len(batches)} · accuracy, question clarity, and coverage")
+                reviewed = ask("review", {**data, "draft": draft.model_dump()}, CardBatch)
             stats["cards_reviewed"] += len(reviewed.cards)
             accepted = _valid_cards(reviewed, batch)
             stats["cards_failed_checks"] += len(reviewed.cards) - len(accepted)
             covered = {fid for card in accepted for fid in card["fact_ids"]}
             missing = [fact for fact in batch if fact.id not in covered]
-            if missing:
+            if missing and "repair" not in skip:
                 progress(f"Repairing coverage gaps in batch {number}/{len(batches)}")
                 repair_data = {"facts": [fact.__dict__ for fact in missing], "draft": {"cards": []}}
                 repair = ask("repair", repair_data, CardBatch)
