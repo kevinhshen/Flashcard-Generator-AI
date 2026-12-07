@@ -2,7 +2,7 @@
 
 Recall turns study notes (pasted text, Markdown or PDF) into flashcards with Gemini. It runs a multi-stage pipeline: the model lists facts with quotes, audits its own list, drafts cards, reviews them and repairs gaps, with Python checks in between (for example, every quote must appear in the source).
 
-For how the pipeline works and how it compares with single-prompt generation, read the report: [AI Hallucination and Accuracy in Language Processing and Generating: Single-Pass Prompting vs. a Multi-Stage Pipeline](https://docs.google.com/document/d/1R9PclENGF-HV2xxtpLMnXZ0fnM3Z2xCXswFg3h8OOqE/edit).
+For how the pipeline works and how it compares with single-prompt generation, read the report: [AI Hallucination and Accuracy in Language Processing and Generating: Single-Pass Prompting vs. a Multi-Stage Pipeline](To be added).
 
 ## Quick start
 
