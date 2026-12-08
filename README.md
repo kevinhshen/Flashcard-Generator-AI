@@ -4,6 +4,9 @@ Recall turns study notes (pasted text, Markdown or PDF) into flashcards with Gem
 
 For how the pipeline works and how it compares with single-prompt generation, read the report: [AI Hallucination and Accuracy in Language Processing and Generating: Single-Pass Prompting vs. a Multi-Stage Pipeline](To be added).
 
+## Full Report:
+https://kevinhshen.com/ai-hallucination-report.pdf
+
 ## Quick start
 
 You need Python 3.10 or newer and a free Gemini API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
